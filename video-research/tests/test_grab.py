@@ -148,6 +148,16 @@ with tempfile.TemporaryDirectory() as td:
     except SystemExit as e:
         msg = str(e)
     check("沒產生 video.mp4→停下並列出留下的檔案", "video.f398.mp4" in msg)
+    check("只留一個分開的檔→不說是合併失敗", "合併失敗" not in msg)
+    i = seen["cmd"].index("--http-chunk-size") if "--http-chunk-size" in seen["cmd"] else -1
+    check("下載一律分段（v1.2.2，B 站不分段會回 403）", i >= 0 and seen["cmd"][i + 1] == "10M")
+    (Path(td) / "video.f251.webm").write_bytes(b"x")
+    try:
+        g.download("yt-dlp", "https://example.com/v", Path(td), None, abs_ffmpeg)
+        msg = ""
+    except SystemExit as e:
+        msg = str(e)
+    check("影像和聲音都在卻沒合併→提示找不到 ffmpeg", "ffmpeg" in msg)
     g.run = real_run
 
 print("8) 音軌讀成陣列（v1.2.1：轉錄不經過 PyAV）")

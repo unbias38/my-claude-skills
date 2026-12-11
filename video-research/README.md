@@ -61,4 +61,4 @@ python ~/.claude/skills/video-research/scripts/grab_video.py <URL> --model mediu
 python tests/test_grab.py
 ```
 
-42 條回歸測試，不需真的下載影片。凍結項見 `FROZEN.md`。
+45 條回歸測試，不需真的下載影片。凍結項見 `FROZEN.md`。

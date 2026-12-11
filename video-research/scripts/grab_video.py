@@ -71,6 +71,9 @@ def fetch_info(ytdlp: str, url: str, cookies: str | None) -> dict:
     return json.loads(r.stdout)
 
 
+HTTP_CHUNK = "10M"
+
+
 def download(ytdlp: str, url: str, out: Path, cookies: str | None, ffmpeg: str | None = None) -> Path:
     video = out / "video.mp4"
     if video.exists():
@@ -83,6 +86,8 @@ def download(ytdlp: str, url: str, out: Path, cookies: str | None, ffmpeg: str |
         "--write-subs", "--write-auto-subs", "--sub-langs", SUB_LANGS,
         "--sub-format", "srt/vtt/best", "--convert-subs", "srt",
         "--ignore-errors",  # 字幕抓失敗不要連影片一起放棄
+        # v1.2.2：B 站的影片伺服器會拒絕沒有分段的下載（回 403 或 567），分段抓就過；對其他平台無害。
+        "--http-chunk-size", HTTP_CHUNK,
         "-o", str(out / "video.%(ext)s"),
         url,
     ]
@@ -95,8 +100,10 @@ def download(ytdlp: str, url: str, out: Path, cookies: str | None, ffmpeg: str |
     r = run(cmd)
     if not video.exists():
         left = ", ".join(sorted(p.name for p in out.glob("video.*"))) or "（沒有任何檔案）"
-        sys.exit(f"[ERROR] 影片下載失敗（yt-dlp 結束碼 {r.returncode}）。資料夾裡留下：{left}\n"
-                 "留下分開的影像檔和聲音檔，代表下載成功但合併失敗，多半是 yt-dlp 找不到 ffmpeg。")
+        hint = ("留下分開的影像檔和聲音檔，代表下載成功但合併失敗，多半是 yt-dlp 找不到 ffmpeg。"
+                if len(list(out.glob("video.f*"))) >= 2 else
+                "沒有留下影像或聲音檔，代表平台拒絕下載。上面 yt-dlp 印的 ERROR 那一行是原因。")
+        sys.exit(f"[ERROR] 影片下載失敗（yt-dlp 結束碼 {r.returncode}）。資料夾裡留下：{left}\n{hint}")
     if r.returncode != 0:
         # v1.2：--ignore-errors 之下字幕抓失敗也會回非 0，影片在就繼續，不要整支放棄。
         print(f"[warn] yt-dlp 結束碼 {r.returncode}，但影片已下載，繼續處理（多半是某個字幕沒抓到）。")

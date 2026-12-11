@@ -62,3 +62,17 @@
 定版依據：2026-12-11 同一台新裝環境拿到 PyAV 19，faster-whisper 1.2.1 開檔時報 `TypeError: open() got an unexpected keyword argument 'metadata_errors'`，逐字稿沒有產生。
 
 回歸守門：`tests/test_grab.py` 第 8 節五條斷言。
+
+## v1.2.2 ｜ 2026-12-11 ｜ 下載改分段，凍結項未動
+
+改了什麼（只動 `scripts/grab_video.py` 的 `download()`，另在 SKILL.md 判讀規則表加一列）：
+
+- 呼叫 yt-dlp 一律加 `--http-chunk-size 10M`。
+- 下載失敗的提示分兩種：留下兩個以上分開的檔才說是合併失敗，否則說是平台拒絕下載。
+
+沒改什麼：`EVIDENCE_LAYERS`、`NO_SPEECH_LINE`、`LANG_PREF`、`SUB_LANGS`、`pick_subtitle` 全部原樣。
+
+定版依據：2026-12-11 一支 B 站影片（BV1WDyDzjEkd）不登入下載回 `HTTP Error 403: Forbidden`，換畫質與只抓音訊則回 567，兩台電腦、兩個 yt-dlp 版本都一樣；加上分段後同一支影片下載並合併成功。
+
+回歸守門：`tests/test_grab.py` 第 7 節新增三條斷言。
+
