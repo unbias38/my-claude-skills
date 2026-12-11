@@ -71,7 +71,7 @@ def fetch_info(ytdlp: str, url: str, cookies: str | None) -> dict:
     return json.loads(r.stdout)
 
 
-def download(ytdlp: str, url: str, out: Path, cookies: str | None) -> Path:
+def download(ytdlp: str, url: str, out: Path, cookies: str | None, ffmpeg: str | None = None) -> Path:
     video = out / "video.mp4"
     if video.exists():
         print(f"[skip] 影片已存在：{video.name}")
@@ -88,10 +88,18 @@ def download(ytdlp: str, url: str, out: Path, cookies: str | None) -> Path:
     ]
     if cookies:
         cmd += ["--cookies-from-browser", cookies]
+    if ffmpeg and os.path.isabs(ffmpeg):
+        # v1.2：ffmpeg 剛裝好或 PATH 是舊的時候，yt-dlp 自己找不到它，影像和聲音會合併不起來。
+        cmd += ["--ffmpeg-location", ffmpeg]
     print("[*] 下載影片與字幕 …")
     r = run(cmd)
-    if r.returncode != 0 or not video.exists():
-        sys.exit("[ERROR] 影片下載失敗")
+    if not video.exists():
+        left = ", ".join(sorted(p.name for p in out.glob("video.*"))) or "（沒有任何檔案）"
+        sys.exit(f"[ERROR] 影片下載失敗（yt-dlp 結束碼 {r.returncode}）。資料夾裡留下：{left}\n"
+                 "留下分開的影像檔和聲音檔，代表下載成功但合併失敗，多半是 yt-dlp 找不到 ffmpeg。")
+    if r.returncode != 0:
+        # v1.2：--ignore-errors 之下字幕抓失敗也會回非 0，影片在就繼續，不要整支放棄。
+        print(f"[warn] yt-dlp 結束碼 {r.returncode}，但影片已下載，繼續處理（多半是某個字幕沒抓到）。")
     return video
 
 
@@ -186,13 +194,30 @@ def srt_to_lines(text: str) -> list[str]:
     return lines
 
 
+def load_wav_16k_mono(audio: Path):
+    """把 16kHz、單聲道、16 位元的 wav 讀成 float32 陣列；格式不符或讀不了就回 None，交回給 faster-whisper 自己解碼。"""
+    import wave
+    try:
+        import numpy as np
+        with wave.open(str(audio), "rb") as w:
+            if (w.getframerate(), w.getnchannels(), w.getsampwidth()) != (16000, 1, 2):
+                return None
+            raw = w.readframes(w.getnframes())
+        return np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768.0
+    except Exception:
+        return None
+
+
 def transcribe(audio: Path, model: str, lang: str | None, hint: str) -> list[str]:
     from faster_whisper import WhisperModel  # bootstrap.ensure_whisper 已先補齊
     print(f"[*] faster-whisper {model} 轉錄中（CPU，約需口說時長的一半）…")
     t = time.time()
     m = WhisperModel(model, device="cpu", compute_type="int8")
-    segs, info = m.transcribe(str(audio), language=lang, beam_size=5, vad_filter=True,
-                              initial_prompt=hint or None)
+    # v1.2.1：給檔案路徑時 faster-whisper 會用 PyAV 解碼，PyAV 19 起拿掉了它用到的參數而當掉。
+    # audio.wav 本來就是 ffmpeg 轉好的 16kHz 單聲道，自己讀成陣列交給它，不經過 PyAV。
+    samples = load_wav_16k_mono(audio)
+    segs, info = m.transcribe(samples if samples is not None else str(audio), language=lang,
+                              beam_size=5, vad_filter=True, initial_prompt=hint or None)
     lines = [f"[{fmt_ts(s.start)}] {s.text.strip()}" for s in segs if s.text.strip()]
     print(f"[OK] 轉錄完成，語言 {info.language}，{len(lines)} 段，{time.time() - t:.0f} 秒")
     return mark_no_speech(lines)
@@ -294,7 +319,7 @@ def main() -> None:
     dur = float(info.get("duration") or 0)
     print(f"    {info.get('title', '')[:60]}  |  {fmt_ts(dur)}  |  → {out}")
 
-    video = download(ytdlp, args.url, out, args.cookies)
+    video = download(ytdlp, args.url, out, args.cookies, ffmpeg)
     interval = args.interval or (2 if dur <= 180 else 8)
     n_frames = n_sheets = 0
     if ffmpeg:

@@ -109,8 +109,66 @@ with tempfile.TemporaryDirectory() as td:
     check("破折號被擋", rc(dash) != 0)
     skill_md = Path(HERE) / ".." / "SKILL.md"
     check("SKILL.md 本身通過驗證器", rc(skill_md) == 0)
+    check("SKILL.md 版號戳記含 v1.2 且保留 v1.1、v1.0", all(v in skill_md.read_text(encoding="utf-8") for v in ("**v1.2｜", "**v1.1｜", "**v1.0｜")))
     for ref in (Path(HERE) / ".." / "references").glob("*.md"):
         check(f"references/{ref.name} 通過驗證器", rc(ref) == 0)
+
+print("7) 下載步驟（v1.2：帶 ffmpeg 位置、字幕失敗不放棄影片）")
+with tempfile.TemporaryDirectory() as td:
+    seen = {}
+    abs_ffmpeg = os.path.abspath(os.path.join(td, "bin", "ffmpeg.exe"))
+
+    def fake_run(make_video, rc):
+        def _run(cmd, **kw):
+            seen["cmd"] = cmd
+            if make_video:
+                (Path(td) / "video.mp4").write_bytes(b"x")
+            return types.SimpleNamespace(returncode=rc)
+        return _run
+
+    real_run = g.run
+    g.run = fake_run(True, 1)
+    v = g.download("yt-dlp", "https://example.com/v", Path(td), None, abs_ffmpeg)
+    check("yt-dlp 回非 0 但影片在→繼續", v.name == "video.mp4")
+    i = seen["cmd"].index("--ffmpeg-location") if "--ffmpeg-location" in seen["cmd"] else -1
+    check("絕對路徑的 ffmpeg 會傳給 yt-dlp", i >= 0 and seen["cmd"][i + 1] == abs_ffmpeg)
+    (Path(td) / "video.mp4").unlink()
+    g.run = fake_run(True, 0)
+    g.download("yt-dlp", "https://example.com/v", Path(td), None, "ffmpeg")
+    check("只有指令名（已在 PATH）不多傳", "--ffmpeg-location" not in seen["cmd"])
+    (Path(td) / "video.mp4").unlink()
+    g.download("yt-dlp", "https://example.com/v", Path(td), None)
+    check("沒有 ffmpeg 也能呼叫（舊簽名相容）", "--ffmpeg-location" not in seen["cmd"])
+    (Path(td) / "video.mp4").unlink()
+    (Path(td) / "video.f398.mp4").write_bytes(b"x")
+    g.run = fake_run(False, 0)
+    try:
+        g.download("yt-dlp", "https://example.com/v", Path(td), None, abs_ffmpeg)
+        msg = ""
+    except SystemExit as e:
+        msg = str(e)
+    check("沒產生 video.mp4→停下並列出留下的檔案", "video.f398.mp4" in msg)
+    g.run = real_run
+
+print("8) 音軌讀成陣列（v1.2.1：轉錄不經過 PyAV）")
+import struct  # noqa: E402
+import wave  # noqa: E402
+with tempfile.TemporaryDirectory() as td:
+    def make_wav(name, rate, channels, values):
+        path = Path(td) / name
+        with wave.open(str(path), "wb") as w:
+            w.setnchannels(channels)
+            w.setsampwidth(2)
+            w.setframerate(rate)
+            w.writeframes(struct.pack(f"<{len(values)}h", *values))
+        return path
+
+    arr = g.load_wav_16k_mono(make_wav("ok.wav", 16000, 1, [0, 16384, -32768, 32767]))
+    check("16kHz 單聲道→float32 陣列", arr is not None and str(arr.dtype) == "float32" and len(arr) == 4)
+    check("數值換算到 -1 到 1", arr is not None and abs(arr[1] - 0.5) < 1e-6 and arr[2] == -1.0)
+    check("取樣率不符→回 None", g.load_wav_16k_mono(make_wav("rate.wav", 44100, 1, [0, 1])) is None)
+    check("雙聲道→回 None", g.load_wav_16k_mono(make_wav("stereo.wav", 16000, 2, [0, 1, 2, 3])) is None)
+    check("檔案不存在→回 None", g.load_wav_16k_mono(Path(td) / "none.wav") is None)
 
 print(f"\n結果：{PASS} passed, {FAIL} failed")
 sys.exit(0 if FAIL == 0 else 1)
